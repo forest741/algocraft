@@ -7,13 +7,80 @@ export interface State {
   done: boolean;                 // 終了したか
 }
 
+interface Parsed {
+    value: number;   // 計算した結果
+    pos: number;     // 次に読むトークンの番号
+}
+
 //計算を行う
 export function evalExpr(src: string, vars: Record<string, number>): number{
-    const n = Number(src);
-    if(Number.isNaN(n)){
-        return vars[src];
+    const tokens = tokenize(src);
+    const left = parseCompare(tokens,vars,0);
+    return left.value;
+}
+
+//四階層：比較
+function parseCompare(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
+    const left = parseSum(tokens,vars,pos);
+    const op = tokens[left.pos];
+    if(! ['<', '<=', '>', '>=', '==', '!='].includes(op)){
+        return left;
+    }
+    const right = parseSum(tokens,vars,left.pos + 1);
+    let result: boolean;
+    switch(op){
+        case '<': result = left.value < right.value; break;
+        case '<=': result = left.value <= right.value; break;
+        case '>': result = left.value > right.value; break;
+        case '>=': result = left.value >= right.value; break;
+        case '==': result = left.value == right.value; break;
+        case '!=': result = left.value != right.value; break;
+        default: throw new Error('何かがおかしい');
+    }
+    return {value: result ? 1 : 0, pos: right.pos};
+}
+
+//三階層：足し算と引き算
+function parseSum(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
+    const left = parseTerm(tokens,vars,pos);
+    while(tokens[left.pos] === '+' || tokens[left.pos] === '-'){
+        const right = parseTerm(tokens, vars, left.pos + 1);
+        if(tokens[left.pos] === '+'){
+            left.value += right.value;
+        }else{
+            left.value -= right.value;
+        }
+        left.pos = right.pos;
+    }
+    return left;
+}
+
+//二階層：掛け算と割り算
+function parseTerm(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
+    const left = parseValue(tokens,vars,pos);
+    while(tokens[left.pos] === '*' || tokens[left.pos] === '/'){
+        const right = parseValue(tokens, vars, left.pos + 1);
+        if(tokens[left.pos] === '*'){
+            left.value *= right.value;
+        }else{
+            left.value /= right.value;
+        }
+        left.pos = right.pos;
+    }
+    return left;
+}
+
+//一階層：数字と変数の取得
+function parseValue(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
+    const token = tokens[pos];
+    if(token === '('){
+        const formula = parseCompare(tokens, vars, pos + 1);
+        formula.pos++;
+        return formula;
+    }else if(! Number.isNaN(Number(token))){
+        return {value: Number(token), pos: pos + 1};
     }else{
-        return n;
+        return {value: vars[token], pos: pos + 1};
     }
 }
 
@@ -22,35 +89,35 @@ const OPERATORS_1 = '+-/()';
 const OPERATORS_2 = '**<=>==!=';
 //式を意味のある単位で区切る
 function tokenize(src: string): string[]{
-    let token:string[] = [];
+    let tokens:string[] = [];
     let i = 0;
     while(i < src.length){
         let c = src.charAt(i);
         if('0' <= c && c <= '9' || c === '.'){ //数字
             const numChunk = taKeNumber(src,i);
-            token.push(numChunk)
+            tokens.push(numChunk)
             i = i + numChunk.length;
         }else if(OPERATORS_1.includes(c)){ //演算子(1文字)
-            token.push(c);
+            tokens.push(c);
             i++;
         }else if(OPERATORS_2.includes(c)){ //演算子(1or2文字)
             c += src.charAt(i + 1);
             if(['**','<=','>=','==','!='].includes(c)){ //2文字
-                token.push(c);
+                tokens.push(c);
                 i += 2;
             }else{ //1文字
-                token.push(c.charAt(0));
+                tokens.push(c.charAt(0));
                 i++;
             }
         }else if(c === ' '){ //空白
             i++;
         }else{//変数名
             const varChunk = takeVariable(src,i);
-            token.push(varChunk);
+            tokens.push(varChunk);
             i = i + varChunk.length
         }
     }
-    return token;
+    return tokens;
 }
 
 //数字の塊を取得する
@@ -74,13 +141,15 @@ function takeVariable(s: string, i: number): string{
     return result;
 }
 
+
+
 //最初の状態を定義する
 export function createInitialState(program: IRProgram): State{
     const state: State = {current: program.entry, vars: {}, done: false};
     return state;
 }
 
-//一ステップずつ進める動作
+//ノードを一ステップずつ進める動作
 export function step(program: IRProgram, state: State): State{
     if(state.done === true){
         return state;//既に終了していたら何もしない
