@@ -1,5 +1,4 @@
-import { recordArtifact } from 'vitest';
-import type { IRNode, IRProgram } from './ir';
+import type { IRProgram } from './ir';
 
 export interface State {
   current: string;               // 次に実行するノードのid
@@ -13,13 +12,18 @@ interface Parsed {
 }
 
 //計算を行う
+//再帰的な関数で計算する
+//一番最初に処理してほしいものから順に下の階層
 export function evalExpr(src: string, vars: Record<string, number>): number{
     const tokens = tokenize(src);
     const left = parseCompare(tokens,vars,0);
+    if(left.pos !== tokens.length){
+        throw new Error('式の形がおかしいです');
+    }
     return left.value;
 }
 
-//四階層：比較
+//五階層：比較
 function parseCompare(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
     const left = parseSum(tokens,vars,pos);
     const op = tokens[left.pos];
@@ -40,7 +44,7 @@ function parseCompare(tokens: string[], vars: Record<string, number>, pos: numbe
     return {value: result ? 1 : 0, pos: right.pos};
 }
 
-//三階層：足し算と引き算
+//四階層：足し算と引き算
 function parseSum(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
     const left = parseTerm(tokens,vars,pos);
     while(tokens[left.pos] === '+' || tokens[left.pos] === '-'){
@@ -55,17 +59,39 @@ function parseSum(tokens: string[], vars: Record<string, number>, pos: number): 
     return left;
 }
 
-//二階層：掛け算と割り算
+//三階層：掛け算と割り算
 function parseTerm(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
-    const left = parseValue(tokens,vars,pos);
+    const left = parseUnary(tokens,vars,pos);
     while(tokens[left.pos] === '*' || tokens[left.pos] === '/'){
-        const right = parseValue(tokens, vars, left.pos + 1);
+        const right = parseUnary(tokens, vars, left.pos + 1);
         if(tokens[left.pos] === '*'){
             left.value *= right.value;
         }else{
+            if(right.value === 0){
+                throw new Error('ゼロで割ることはできません');
+            }
             left.value /= right.value;
         }
         left.pos = right.pos;
+    }
+    return left;
+}
+
+//二.五階層：負数
+function parseUnary(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
+    if(tokens[pos] === '-'){
+        const inner = parseUnary(tokens, vars, pos + 1);
+        return {value: -inner.value, pos: inner.pos};
+    }
+    return parsePower(tokens, vars, pos);
+}
+
+//二階層：べき乗
+function parsePower(tokens: string[], vars: Record<string, number>, pos: number): Parsed{
+    const left = parseValue(tokens, vars, pos);
+    if(tokens[left.pos] === '**'){
+        const right = parseUnary(tokens, vars, left.pos + 1);
+        return {value: left.value ** right.value, pos: right.pos};
     }
     return left;
 }
@@ -75,11 +101,21 @@ function parseValue(tokens: string[], vars: Record<string, number>, pos: number)
     const token = tokens[pos];
     if(token === '('){
         const formula = parseCompare(tokens, vars, pos + 1);
+        if(tokens[formula.pos] !== ')'){
+            throw new Error('カッコが閉じられていません');
+        }
         formula.pos++;
         return formula;
     }else if(! Number.isNaN(Number(token))){
         return {value: Number(token), pos: pos + 1};
     }else{
+        if(token === undefined){
+            throw new Error('式が途中で終わっています');    
+        }else if(OPERATORS_1.includes(token) || OPERATORS_2.includes(token)){
+            throw new Error('ここには値が必要です');
+        }else if(! Object.hasOwn(vars, token)){
+            throw new Error('変数「' + token + '」には値が入っていません');
+        }
         return {value: vars[token], pos: pos + 1};
     }
 }
@@ -94,7 +130,7 @@ function tokenize(src: string): string[]{
     while(i < src.length){
         let c = src.charAt(i);
         if('0' <= c && c <= '9' || c === '.'){ //数字
-            const numChunk = taKeNumber(src,i);
+            const numChunk = takeNumber(src,i);
             tokens.push(numChunk)
             i = i + numChunk.length;
         }else if(OPERATORS_1.includes(c)){ //演算子(1文字)
@@ -121,7 +157,7 @@ function tokenize(src: string): string[]{
 }
 
 //数字の塊を取得する
-function taKeNumber(s: string, i: number): string{
+function takeNumber(s: string, i: number): string{
     let result = '';
     while(i < s.length && ('0' <= s.charAt(i) && s.charAt(i) <= '9' || s.charAt(i) === '.')){
         result += s.charAt(i);
@@ -178,5 +214,18 @@ export function step(program: IRProgram, state: State): State{
 }
 
 export function run(program: IRProgram, maxSteps = 1000): State[]{
-    throw new Error('未実装');
+    let steps = 0;
+    let current = createInitialState(program);
+    const result: State[] = [current];
+
+
+    while (current.done === false){
+        current = step(program,current);
+        result.push(current);
+        steps++;
+        if(steps > maxSteps){
+            throw new Error(maxSteps + '回実行しても終わりませんでした。無限ループの恐れがあります。');
+        }
+    }
+    return result;
 }
