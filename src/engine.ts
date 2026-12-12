@@ -9,7 +9,69 @@ export interface State {
 
 //計算を行う
 export function evalExpr(src: string, vars: Record<string, number>): number{
-    return Number(src);
+    const n = Number(src);
+    if(Number.isNaN(n)){
+        return vars[src];
+    }else{
+        return n;
+    }
+}
+
+
+const OPERATORS_1 = '+-/()';
+const OPERATORS_2 = '**<=>==!=';
+//式を意味のある単位で区切る
+function tokenize(src: string): string[]{
+    let token:string[] = [];
+    let i = 0;
+    while(i < src.length){
+        let c = src.charAt(i);
+        if('0' <= c && c <= '9' || c === '.'){ //数字
+            const numChunk = taKeNumber(src,i);
+            token.push(numChunk)
+            i = i + numChunk.length;
+        }else if(OPERATORS_1.includes(c)){ //演算子(1文字)
+            token.push(c);
+            i++;
+        }else if(OPERATORS_2.includes(c)){ //演算子(1or2文字)
+            c += src.charAt(i + 1);
+            if(['**','<=','>=','==','!='].includes(c)){ //2文字
+                token.push(c);
+                i += 2;
+            }else{ //1文字
+                token.push(c.charAt(0));
+                i++;
+            }
+        }else if(c === ' '){ //空白
+            i++;
+        }else{//変数名
+            const varChunk = takeVariable(src,i);
+            token.push(varChunk);
+            i = i + varChunk.length
+        }
+    }
+    return token;
+}
+
+//数字の塊を取得する
+function taKeNumber(s: string, i: number): string{
+    let result = '';
+    while(i < s.length && ('0' <= s.charAt(i) && s.charAt(i) <= '9' || s.charAt(i) === '.')){
+        result += s.charAt(i);
+        i++;
+    }
+    return result;
+}
+
+const SEPARATORS = ' +-*/()<>=!';//変数を区切るための文字
+//変数の塊を取得する
+function takeVariable(s: string, i: number): string{
+    let result = '';
+    while(i < s.length && ! SEPARATORS.includes(s.charAt(i))){
+        result += s.charAt(i);
+        i++;
+    }
+    return result;
 }
 
 //最初の状態を定義する
